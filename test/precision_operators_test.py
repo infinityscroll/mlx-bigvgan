@@ -69,6 +69,44 @@ class MLXTests(unittest.TestCase):
                         mx.allclose(actual, expected, rtol=1e-5, atol=1e-6).item()
                     )
 
+    def test_scope_preserves_resamplers_and_aligned_dense_modules(self):
+        import mlx.core as mx
+        import mlx.nn as nn
+        from mlx_bigvgan import Activation1d, BigVGAN
+        from mlx_bigvgan.precision import (
+            PhaseConvTranspose1d, PreciseConv1d, apply_precise_operators,
+        )
+
+        for block in ("1", "2"):
+            with self.subTest(resblock=block), mx.stream(mx.cpu):
+                config = SimpleNamespace(
+                    num_mels=16, upsample_initial_channel=32, upsample_rates=[2],
+                    upsample_kernel_sizes=[4], resblock=block,
+                    resblock_kernel_sizes=[3], resblock_dilation_sizes=[[1, 3]],
+                    activation="snakebeta", snake_logscale=True,
+                )
+                model = BigVGAN(config)
+                model.eval()
+                pre = model.conv_pre
+                residual = model.resblocks[0].layers[0].layers[1]
+                before = {n: m for n, m in model.named_modules()
+                          if isinstance(m, Activation1d)}
+                self.assertIn("activation_post", before)
+                self.assertGreater(len(before), 1)
+                filters = {n: (m.upsample.filter, m.downsample.lowpass.filter)
+                           for n, m in before.items()}
+                apply_precise_operators(model)
+                self.assertIsInstance(model.ups[0], PhaseConvTranspose1d)
+                self.assertIsInstance(model.conv_post, PreciseConv1d)
+                self.assertIsInstance(pre, nn.Conv1d)
+                self.assertIs(model.conv_pre, pre)
+                self.assertIs(model.resblocks[0].layers[0].layers[1], residual)
+                after = dict(model.named_modules())
+                for name, unit in before.items():
+                    self.assertIs(after[name], unit)
+                    self.assertIs(unit.upsample.filter, filters[name][0])
+                    self.assertIs(unit.downsample.lowpass.filter, filters[name][1])
+
     def test_actual_polyphase_operator_against_independent_scatter(self):
         import mlx.core as mx
         import mlx.nn as nn

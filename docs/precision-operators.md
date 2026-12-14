@@ -9,6 +9,13 @@ transformations **after** loading the original checkpoint:
 - Zero-pad dense input/output channels to multiples of 16 and slice the result
   back to the original output channels.
 
+The conversion targets the upsamplers in `model.ups` and the dense
+`nn.Conv1d` modules in `conv_pre`, `conv_post` and the residual blocks.
+Dense layers whose input and output widths are both multiples of 16 stay
+unchanged. The functional convolutions inside `Activation1d` also stay
+unchanged. Its anti-alias filters call `mx.conv_transpose1d` and
+`mx.conv1d` directly with one group per channel.
+
 Both preserve the real-arithmetic operator on finite inputs. Floating-point
 reduction order and backend kernel selection can change. The option leaves the
 default path, global MLX precision policy, checkpoint files, anti-alias resamplers,
